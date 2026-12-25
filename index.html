@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+html,body{margin:0;height:100%;overflow:hidden}
+canvas{width:100%;height:100%;outline:none;touch-action:none}
+#panel{position:fixed;left:0;right:0;bottom:0;background:white;padding:16px 20px;border-radius:16px 16px 0 0;box-shadow:0 -4px 16px rgba(0,0,0,.25);font-family:sans-serif;z-index:20;display:none}
+#panel h2{margin:0 0 8px}
+#panel .item{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #eee}
+#panel button{margin-top:12px;padding:10px 16px;border:0;border-radius:8px;background:#25d366;color:white;font-size:16px;cursor:pointer}
+#panel .close{background:#999;margin-left:8px}
+#dirBtn{position:fixed;top:12px;left:12px;z-index:25;padding:10px 14px;border:0;border-radius:8px;background:white;font-size:16px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#dir{position:fixed;top:60px;left:12px;width:300px;max-height:60%;overflow:auto;background:white;border-radius:12px;padding:12px;font-family:sans-serif;z-index:30;display:none;box-shadow:0 4px 16px rgba(0,0,0,.3)}
+#dir input{width:100%;box-sizing:border-box;padding:8px;font-size:16px;margin-bottom:8px}
+#dir .row{display:flex;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid #eee;cursor:pointer}
+#dir .dot{width:14px;height:14px;border-radius:50%;flex:none}
+/* crosshair */
+#cross{position:fixed;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;z-index:15;pointer-events:none}
+#cross:before,#cross:after{content:"";position:absolute;background:white;box-shadow:0 0 3px black}
+#cross:before{left:8px;top:0;width:2px;height:18px}
+#cross:after{top:8px;left:0;height:2px;width:18px}
+/* joystick: dark ring so it is visible on the bright sky */
+.nipple .back{background:rgba(0,0,0,.35)!important;border:3px solid white;box-sizing:border-box}
+.nipple .front{background:white!important;opacity:.9!important}
+/* jump button */
+#jumpBtn{position:fixed;right:30px;bottom:50px;width:84px;height:84px;border-radius:50%;border:3px solid white;background:rgba(0,0,0,.4);color:white;font:bold 16px sans-serif;z-index:12;user-select:none;-webkit-user-select:none;touch-action:none}
+#hint{position:fixed;top:12px;right:12px;z-index:12;color:white;background:rgba(0,0,0,.45);padding:8px 12px;border-radius:8px;font:13px sans-serif;pointer-events:none}
+</style>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/nipplejs@0.10.1/dist/nipplejs.min.js"></script>
+<script src="stalls.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="cross"></div>
+<div id="hint">Click to look around · WASD move · Space jump · V camera · Esc cursor</div>
+<div id="panel"></div>
+<button id="dirBtn">☰ All stalls</button>
+<div id="dir"><input id="search" placeholder="Search stall or product..."><div id="dirList"></div></div>
+<button id="jumpBtn">JUMP</button>
+<script>
+const canvas = document.getElementById("c");
+const engine = new BABYLON.Engine(canvas, true);
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color3(0.6, 0.8, 1);
+new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0, 1, 0.3), scene);
+
+function makeMat(name, r, g, b) {
+  const m = new BABYLON.StandardMaterial(name, scene);
+  m.diffuseColor = new BABYLON.Color3(r, g, b);
+  return m;
+}
+function hexMat(name, hex) {
+  const m = new BABYLON.StandardMaterial(name, scene);
+  m.diffuseColor = BABYLON.Color3.FromHexString(hex);
+  return m;
+}
+
+// Lane
+const ground = BABYLON.MeshBuilder.CreateGround("ground", { width: 10, height: 60 }, scene);
+const groundMat = new BABYLON.StandardMaterial("groundMat", scene);
+const groundTex = new BABYLON.Texture("ground.jpeg", scene);
+groundTex.uScale = 1;
+groundTex.vScale = 6;
+groundMat.diffuseTexture = groundTex;
+ground.material = groundMat;
+
+// Walls
+const wallMat = makeMat("wall", 0.75, 0.7, 0.6);
+[-5.25, 5.25].forEach((x, i) => {
+  const wall = BABYLON.MeshBuilder.CreateBox("wall" + i, { width: 0.5, height: 3, depth: 60 }, scene);
+  wall.position.set(x, 1.5, 0);
+  wall.material = wallMat;
+});
+
+// Stalls
+const itemColors = ["#e74c3c", "#f39c12", "#27ae60", "#3498db", "#8e44ad"];
+STALLS.forEach(s => {
+  const left = s.side === "left";
+  const root = new BABYLON.TransformNode("stall_" + s.id, scene);
+  root.position.set(left ? -3.5 : 3.5, 0, s.z);
+  root.rotation.y = left ? Math.PI / 2 : -Math.PI / 2;
+  const parts = [];
+
+  const counter = BABYLON.MeshBuilder.CreateBox("counter_" + s.id, { width: 2, height: 0.9, depth: 0.8 }, scene);
+  counter.position.set(0, 0.45, 0);
+  counter.material = hexMat("counterMat_" + s.id, "#8b5a2b");
+  parts.push(counter);
+
+  const poleMat = hexMat("poleMat_" + s.id, "#555555");
+  [[-0.95, -0.35], [0.95, -0.35], [-0.95, 0.35], [0.95, 0.35]].forEach((p, i) => {
+    const pole = BABYLON.MeshBuilder.CreateCylinder("pole_" + s.id + "_" + i, { height: 2, diameter: 0.07 }, scene);
+    pole.position.set(p[0], 1, p[1]);
+    pole.material = poleMat;
+    parts.push(pole);
+  });
+
+  const canopy = BABYLON.MeshBuilder.CreateBox("canopy_" + s.id, { width: 2.4, height: 0.08, depth: 1.4 }, scene);
+  canopy.position.set(0, 2.05, 0.1);
+  canopy.rotation.x = 0.12;
+  canopy.material = hexMat("canopyMat_" + s.id, s.color);
+  parts.push(canopy);
+
+  const n = s.products.length;
+  s.products.forEach((p, i) => {
+    const item = BABYLON.MeshBuilder.CreateSphere("item_" + s.id + "_" + i, { diameter: 0.3 }, scene);
+    item.position.set(n === 1 ? 0 : -0.7 + i * (1.4 / (n - 1)), 1.05, 0);
+    item.material = hexMat("itemMat_" + s.id + "_" + i, itemColors[i % itemColors.length]);
+    parts.push(item);
+  });
+
+  parts.forEach(m => { m.parent = root; m.metadata = s; });
+
+  const signTex = new BABYLON.DynamicTexture("signTex_" + s.id, { width: 512, height: 128 }, scene);
+  signTex.drawText(s.name, null, 85, "bold 52px Arial", "white", s.color, true);
+  const sign = BABYLON.MeshBuilder.CreatePlane("sign_" + s.id, { width: 2.4, height: 0.6 }, scene);
+  const signMat = new BABYLON.StandardMaterial("signMat_" + s.id, scene);
+  signMat.diffuseTexture = signTex;
+  signMat.emissiveColor = new BABYLON.Color3(1, 1, 1);
+  sign.material = signMat;
+  sign.position.set(left ? -2.7 : 2.7, 2.6, s.z);
+  sign.rotation.y = left ? -Math.PI / 2 : Math.PI / 2;
+  sign.metadata = s;
+});
+
+// Player
+const player = BABYLON.MeshBuilder.CreateCapsule("player", { height: 1.8, radius: 0.4 }, scene);
+player.position.set(0, 0.9, -25);
+player.material = makeMat("p", 0.2, 0.3, 0.9);
+player.isPickable = false; // clicks go "through" the player to the stalls
+
+// ---------- CAMERA (Minecraft style) ----------
+const camera = new BABYLON.FreeCamera("cam", new BABYLON.Vector3(0, 3, -30), scene);
+camera.minZ = 0.1;
+camera.fov = 1.1;
+scene.activeCamera = camera; // we move this camera ourselves, no built-in controls
+
+let yaw = 0;          // left/right look angle
+let pitch = 0.25;     // up/down look angle (positive = looking down)
+let camDist = 6;      // distance behind the player in third-person
+let firstPerson = false;
+
+function look(dx, dy, speed) {
+  yaw += dx * speed;
+  pitch += dy * speed;
+  pitch = Math.max(-1.4, Math.min(1.4, pitch));
+}
+
+// Mouse look (after clicking the screen, the mouse gets locked)
+document.addEventListener("mousemove", e => {
+  if (document.pointerLockElement === canvas) look(e.movementX, e.movementY, 0.0025);
+});
+canvas.addEventListener("wheel", e => {
+  camDist = Math.max(2.5, Math.min(12, camDist + e.deltaY * 0.005));
+});
+
+// Touch look: drag a finger on the right part of the screen
+let lookId = null, lx = 0, ly = 0;
+canvas.addEventListener("touchstart", e => {
+  for (const t of e.changedTouches) {
+    if (lookId === null && t.clientX > window.innerWidth * 0.4) { lookId = t.identifier; lx = t.clientX; ly = t.clientY; }
+  }
+}, { passive: true });
+canvas.addEventListener("touchmove", e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === lookId) { look(t.clientX - lx, t.clientY - ly, 0.006); lx = t.clientX; ly = t.clientY; }
+  }
+}, { passive: true });
+const endLook = e => { for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null; };
+canvas.addEventListener("touchend", endLook);
+canvas.addEventListener("touchcancel", endLook);
+
+// ---------- KEYBOARD ----------
+const keys = {};
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === " ") e.preventDefault(); // stop the page scrolling
+  const k = e.key.toLowerCase();
+  keys[k] = true;
+  if (k === "v") firstPerson = !firstPerson;
+});
+window.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+// ---------- JUMP ----------
+let vy = 0, grounded = true, jumpQueued = false;
+const jumpBtn = document.getElementById("jumpBtn");
+jumpBtn.addEventListener("pointerdown", e => { e.preventDefault(); jumpQueued = true; });
+
+// ---------- PANEL ----------
+const panel = document.getElementById("panel");
+function openPanel(info) {
+  if (document.pointerLockElement) document.exitPointerLock(); // free the cursor for the buttons
+  panel.innerHTML =
+    "<h2>" + info.name + "</h2>" +
+    info.products.map(p => '<div class="item"><span>' + p[0] + '</span><b>₹' + p[1] + '</b></div>').join("") +
+    '<button onclick="window.open(\'https://wa.me/' + info.whatsapp + '?text=Hi, I saw your stall\')">Chat on WhatsApp</button>' +
+    '<button class="close" onclick="panel.style.display=\'none\'">Close</button>';
+  panel.style.display = "block";
+}
+
+// Click handling: first mouse click locks the mouse; clicks after that hit whatever is under the crosshair
+canvas.addEventListener("click", e => {
+  const locked = document.pointerLockElement === canvas;
+  if (e.pointerType === "mouse" && !locked) { canvas.requestPointerLock(); return; }
+  const x = locked ? engine.getRenderWidth() / 2 : e.clientX;
+  const y = locked ? engine.getRenderHeight() / 2 : e.clientY;
+  const pick = scene.pick(x, y);
+  if (pick.hit && pick.pickedMesh.metadata && pick.distance < 15) openPanel(pick.pickedMesh.metadata);
+});
+
+// ---------- JOYSTICK ----------
+const joy = { x: 0, y: 0 };
+const zone = document.createElement("div");
+zone.style.cssText = "position:fixed;left:0;bottom:0;width:40%;height:55%;z-index:10;";
+document.body.appendChild(zone);
+const joystick = nipplejs.create({
+  zone: zone, mode: "static", size: 140,
+  position: { left: "90px", bottom: "110px" }, color: "white"
+});
+joystick.on("move", (e, data) => { joy.x = data.vector.x; joy.y = data.vector.y; });
+joystick.on("end", () => { joy.x = 0; joy.y = 0; });
+
+// ---------- COLLISION ----------
+const PLAYER_RADIUS = 0.4;
+function blocked(x, z) {
+  return STALLS.some(s => {
+    const stallX = s.side === "left" ? -3.5 : 3.5;
+    return Math.abs(x - stallX) < 0.4 + PLAYER_RADIUS &&
+           Math.abs(z - s.z) < 1.0 + PLAYER_RADIUS;
+  });
+}
+
+// ---------- DIRECTORY + AUTO-WALK ----------
+let autoPath = null, autoStall = null;
+function goTo(s) {
+  const sideX = s.side === "left" ? -1.5 : 1.5;
+  autoStall = s;
+  autoPath = [
+    { x: 0, z: player.position.z },
+    { x: 0, z: s.z },
+    { x: sideX, z: s.z }
+  ];
+  panel.style.display = "none";
+  // turn the camera to face the stall
+  yaw = s.side === "left" ? -Math.PI / 2 : Math.PI / 2;
+}
+const dir = document.getElementById("dir");
+const dirList = document.getElementById("dirList");
+const search = document.getElementById("search");
+function renderDir() {
+  const q = search.value.trim().toLowerCase();
+  const matches = STALLS.filter(s =>
+    !q || s.name.toLowerCase().includes(q) || s.products.some(p => p[0].toLowerCase().includes(q)));
+  dirList.innerHTML = matches.length ? "" : "<p>No stalls found</p>";
+  matches.forEach(s => {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = '<span class="dot" style="background:' + s.color + '"></span><div><b>' + s.name +
+      '</b><br><small>' + s.products.map(p => p[0]).join(", ") + '</small></div>';
+    row.onclick = () => { dir.style.display = "none"; goTo(s); };
+    dirList.appendChild(row);
+  });
+}
+document.getElementById("dirBtn").onclick = () => {
+  if (document.pointerLockElement) document.exitPointerLock();
+  dir.style.display = dir.style.display === "block" ? "none" : "block";
+  renderDir();
+};
+search.oninput = renderDir;
+
+// ---------- RUNS EVERY FRAME ----------
+scene.onBeforeRenderObservable.add(() => {
+  const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+  const step = 4 * dt;
+
+  // Directions come from where the camera is turned (yaw)
+  const fwd = new BABYLON.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  const right = new BABYLON.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+
+  const move = BABYLON.Vector3.Zero();
+  if (keys["w"]) move.addInPlace(fwd);
+  if (keys["s"]) move.subtractInPlace(fwd);
+  if (keys["d"]) move.addInPlace(right);
+  if (keys["a"]) move.subtractInPlace(right);
+  move.addInPlace(fwd.scale(joy.y));
+  move.addInPlace(right.scale(joy.x));
+
+  if (move.length() > 0) autoPath = null; // user took control, cancel auto-walk
+
+  // Auto-walk to a stall chosen from the directory
+  if (autoPath) {
+    const wp = autoPath[0];
+    const d = new BABYLON.Vector3(wp.x - player.position.x, 0, wp.z - player.position.z);
+    if (d.length() <= step) {
+      player.position.x = wp.x;
+      player.position.z = wp.z;
+      autoPath.shift();
+      if (autoPath.length === 0) { autoPath = null; openPanel(autoStall); }
+    } else {
+      d.normalize();
+      player.position.x += d.x * step;
+      player.position.z += d.z * step;
+      player.rotation.y = Math.atan2(d.x, d.z);
+    }
+  }
+
+  // Normal walking
+  if (move.length() > 0) {
+    move.normalize();
+    const dx = move.x * step;
+    const dz = move.z * step;
+    if (!blocked(player.position.x + dx, player.position.z)) player.position.x += dx;
+    if (!blocked(player.position.x, player.position.z + dz)) player.position.z += dz;
+    player.rotation.y = Math.atan2(move.x, move.z);
+    player.position.x = Math.max(-4.5, Math.min(4.5, player.position.x));
+    player.position.z = Math.max(-29, Math.min(29, player.position.z));
+  }
+
+  // Jump and gravity
+  if ((jumpQueued || keys[" "]) && grounded) { vy = 7; grounded = false; }
+  jumpQueued = false;
+  vy -= 20 * dt;
+  player.position.y += vy * dt;
+  if (player.position.y <= 0.9) { player.position.y = 0.9; vy = 0; grounded = true; }
+
+  // Camera follows the player
+  const eye = new BABYLON.Vector3(player.position.x, player.position.y + 0.7, player.position.z);
+  const look = new BABYLON.Vector3(
+    Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+  player.isVisible = !firstPerson;
+  if (firstPerson) {
+    camera.position.copyFrom(eye);
+    camera.setTarget(eye.add(look));
+  } else {
+    const pos = eye.subtract(look.scale(camDist));
+    pos.y = Math.max(0.3, pos.y);
+    pos.x = Math.max(-4.9, Math.min(4.9, pos.x));
+    camera.position.copyFrom(pos);
+    camera.setTarget(eye);
+  }
+  document.getElementById("cross").style.display = document.pointerLockElement === canvas ? "block" : "none";
+});
+
+engine.runRenderLoop(() => scene.render());
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>
